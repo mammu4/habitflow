@@ -1,0 +1,1907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>HabitFlow — Minimalist Habit Tracker & Heatmap Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet"/>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+      colors: {
+        dark: {
+          bg: '#09090b',
+          card: '#121214',
+          cardHover: '#18181b',
+          border: '#27272a',
+          subtle: '#3f3f46',
+        }
+      }
+    }
+  }
+}
+</script>
+<style>
+* { box-sizing: border-box; }
+body { font-family: 'Inter', system-ui, sans-serif; background: #09090b; color: #f4f4f5; margin: 0; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #121214; }
+::-webkit-scrollbar-thumb { background: #27272a; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+
+@keyframes ripple { 0% { transform: scale(0); opacity: 0.7; } 100% { transform: scale(3.5); opacity: 0; } }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes slideUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+@keyframes bounceIn { 0% { transform: scale(0.92); opacity: 0; } 50% { transform: scale(1.02); } 100% { transform: scale(1); opacity: 1; } }
+@keyframes flame { 0%, 100% { transform: scale(1) translateY(0); } 50% { transform: scale(1.18) translateY(-1px); } }
+@keyframes pulseThreshold { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.4); } 50% { box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.15); } }
+
+.animate-fadeIn { animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-slideUp { animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-bounceIn { animation: bounceIn 0.35s cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-flame { animation: flame 1.4s ease-in-out infinite; }
+
+.ripple-effect {
+  position: absolute;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+  animation: ripple 0.55s ease-out forwards;
+  pointer-events: none;
+}
+
+.heatmap-cell {
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.heatmap-cell:hover {
+  transform: scale(1.6);
+  z-index: 20;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
+}
+
+.xp-bar-fill {
+  background: linear-gradient(90deg, #71717a, #ffffff, #a1a1aa);
+  background-size: 200% 100%;
+  animation: shimmer 2.5s infinite linear;
+}
+
+.glass {
+  background: #121214;
+  border: 1px solid #27272a;
+}
+.glass-hover:hover {
+  background: #18181b;
+  border-color: #3f3f46;
+}
+.modal-overlay {
+  background: rgba(0, 0, 0, 0.82);
+  backdrop-filter: blur(8px);
+}
+.check-circle {
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.check-circle:active {
+  transform: scale(0.92);
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback, useRef, useMemo } = React;
+
+// ─── MINIMALIST MONOCHROME ICONS (INLINE SVG) ───
+const Icons = {
+  Plus: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>,
+  Check: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>,
+  X: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>,
+  Edit: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>,
+  Trash: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>,
+  Archive: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>,
+  Flame: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>,
+  Timer: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>,
+  Sun: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>,
+  Brain: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2z"/></svg>,
+  Briefcase: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>,
+  Palette: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>,
+  Download: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>,
+  Upload: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>,
+  Settings: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>,
+  Trophy: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>,
+  Star: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill={p.filled?"currentColor":"none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>,
+  Shield: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>,
+  Snowflake: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/></svg>,
+  Play: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>,
+  Pause: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>,
+  RotateCcw: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>,
+  Calendar: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
+  Zap: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>,
+  BarChart: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/></svg>,
+  Heart: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill={p.filled?"currentColor":"none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>,
+  Dumbbell: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6.5 6.5 11 11"/><path d="m21 21-1-1"/><path d="m3 3 1 1"/><path d="m18 22 4-4"/><path d="m2 6 4-4"/><path d="m3 10 7-7"/><path d="m14 21 7-7"/></svg>,
+  Book: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>,
+  Music: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>,
+  Coffee: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>,
+  Target: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>,
+  Moon: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>,
+  ChevronDown: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>,
+  Menu: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="18" x2="20" y2="18"/></svg>,
+  Sparkles: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></svg>,
+  Unarchive: (p) => <svg {...p} xmlns="http://www.w3.org/2000/svg" width={p.size||20} height={p.size||20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><path d="m9.5 12.5 2.5-2.5 2.5 2.5"/></svg>,
+};
+
+const HABIT_ICONS = ['Heart','Dumbbell','Brain','Book','Coffee','Music','Target','Zap','Star','Sun','Moon','Palette','Briefcase','Shield'];
+
+// Monochrome Category Palette
+const CATEGORIES = [
+  { id:'health', label:'Health', color:'#ffffff', icon:'Heart' },
+  { id:'mind', label:'Mind', color:'#e4e4e7', icon:'Brain' },
+  { id:'work', label:'Work', color:'#d4d4d8', icon:'Briefcase' },
+  { id:'creative', label:'Creative', color:'#a1a1aa', icon:'Palette' },
+];
+
+// Clean Monochrome & Neutral shades
+const HABIT_COLORS = [
+  '#ffffff', // Pure White
+  '#e4e4e7', // Platinum
+  '#d4d4d8', // Light Silver
+  '#a1a1aa', // Medium Silver
+  '#71717a', // Steel Gray
+  '#52525b', // Charcoal
+  '#3f3f46', // Deep Gray
+  '#cbd5e1', // Cool Slate
+];
+
+const FREQUENCIES = ['daily','weekdays','weekends','3x_week','custom'];
+const FREQ_LABELS = { daily:'Daily', weekdays:'Weekdays', weekends:'Weekends', '3x_week':'3x/Week', custom:'Custom' };
+
+// Heatmap Themes with default "Monochrome Noir"
+const HEATMAP_THEMES = {
+  noir: { name:'Monochrome Noir', levels:['#18181b', '#27272a', '#52525b', '#a1a1aa', '#ffffff'], locked:false, reqLevel:1 },
+  classic: { name:'Classic Green', levels:['#161b22', '#0e4429', '#006d32', '#26a641', '#39d353'], locked:true, reqLevel:3 },
+  vaporwave: { name:'Vaporwave', levels:['#18181b', '#4a1942', '#8e24aa', '#e040fb', '#ea80fc'], locked:true, reqLevel:5 },
+  cyberpunk: { name:'Cyberpunk Neon', levels:['#121214', '#003300', '#00cc00', '#00ff41', '#39ff14'], locked:true, reqLevel:10 },
+  fire: { name:'Fire Ember', levels:['#18181b', '#7c2d12', '#c2410c', '#ea580c', '#fb923c'], locked:true, reqLevel:15 },
+};
+
+// ─── UTILITIES ───
+const todayStr = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+};
+const dateStr = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const genId = () => Math.random().toString(36).substr(2,9) + Date.now().toString(36);
+
+function getXPForLevel(level) { return level * level * 100; }
+function getLevelForXP(xp) { let lv = 1; while (getXPForLevel(lv+1) <= xp) lv++; return lv; }
+
+// ─── AUDIO ENGINE ───
+let audioCtx = null;
+function getAudioCtx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+function playChime(freq = 800, dur = 0.15, type = 'sine') {
+  try {
+    const ctx = getAudioCtx();
+    if (ctx.state === 'suspended') ctx.resume();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    gain.gain.setValueAtTime(0.2, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + dur);
+  } catch(e) {}
+}
+function playCompletionChime() {
+  playChime(600, 0.1, 'sine');
+  setTimeout(() => playChime(800, 0.12, 'sine'), 70);
+  setTimeout(() => playChime(1000, 0.18, 'sine'), 140);
+}
+function playStreakChime() {
+  [550, 700, 900, 1200].forEach((f, i) => setTimeout(() => playChime(f, 0.16, 'triangle'), i * 85));
+}
+function playLevelUpChime() {
+  [440, 554, 659, 880, 1108].forEach((f, i) => setTimeout(() => playChime(f, 0.22, 'sine'), i * 110));
+}
+
+// Chic monochrome confetti burst
+function fireConfetti(opts = {}) {
+  const defaults = {
+    particleCount: opts.count || 45,
+    spread: opts.spread || 60,
+    origin: opts.origin || { y: 0.7, x: 0.5 },
+    colors: ['#ffffff', '#f4f4f5', '#e4e4e7', '#a1a1aa', '#71717a', '#3f3f46'],
+    disableForReducedMotion: true,
+  };
+  confetti({ ...defaults, ...opts });
+}
+
+// ─── LOCAL STORAGE ───
+const STORAGE_KEY = 'habit_tracker_v2';
+
+const DEFAULT_HABITS = [
+  { id: 'sample-1', title: 'Morning Hydration & Stretch', category: 'health', frequency: 'daily', icon: 'Heart', color: '#ffffff', archived: false, createdAt: new Date().toISOString() },
+  { id: 'sample-2', title: 'Read 20 Pages', category: 'mind', frequency: 'daily', icon: 'Book', color: '#e4e4e7', archived: false, createdAt: new Date().toISOString() },
+  { id: 'sample-3', title: 'Deep Work Session', category: 'work', frequency: 'weekdays', icon: 'Target', color: '#d4d4d8', archived: false, createdAt: new Date().toISOString() },
+];
+
+function loadData() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveData(data) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch {}
+}
+
+const DEFAULT_DATA = {
+  habits: DEFAULT_HABITS,
+  completions: {},
+  reflections: {},
+  streakFreezes: 3,
+  freezeLog: {},
+  xp: 40,
+  settings: { thresholdType: 'percentage', thresholdValue: 66, theme: 'noir', soundEnabled: true },
+  lastResetDate: todayStr(),
+};
+
+function getInitialData() {
+  const saved = loadData();
+  if (!saved) return DEFAULT_DATA;
+  return {
+    ...DEFAULT_DATA,
+    ...saved,
+    habits: Array.isArray(saved.habits) ? (saved.habits.length > 0 ? saved.habits : DEFAULT_HABITS) : DEFAULT_HABITS,
+    completions: saved.completions || {},
+    reflections: saved.reflections || {},
+    freezeLog: saved.freezeLog || {},
+    settings: { ...DEFAULT_DATA.settings, ...(saved.settings || {}) },
+  };
+}
+
+// ─── MAIN APP COMPONENT ───
+function App() {
+  const [data, setData] = useState(getInitialData);
+  const [view, setView] = useState('today');
+  const [showHabitForm, setShowHabitForm] = useState(false);
+  const [editHabit, setEditHabit] = useState(null);
+  const [showTimer, setShowTimer] = useState(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showData, setShowData] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+
+  // Synchronously persist
+  useEffect(() => {
+    saveData(data);
+  }, [data]);
+
+  // Midnight auto-reset
+  useEffect(() => {
+    const checkReset = () => {
+      const today = todayStr();
+      if (data.lastResetDate !== today) {
+        setData(prev => ({ ...prev, lastResetDate: today }));
+      }
+    };
+    checkReset();
+    const interval = setInterval(checkReset, 60000);
+    return () => clearInterval(interval);
+  }, [data.lastResetDate]);
+
+  // Reliable immutable state updater
+  const update = useCallback((fn) => {
+    setData(prev => {
+      const next = JSON.parse(JSON.stringify(prev));
+      fn(next);
+      return next;
+    });
+  }, []);
+
+  const activeHabits = useMemo(() => {
+    return Array.isArray(data.habits) ? data.habits.filter(h => !h.archived) : [];
+  }, [data]);
+
+  const archivedHabits = useMemo(() => {
+    return Array.isArray(data.habits) ? data.habits.filter(h => h.archived) : [];
+  }, [data]);
+
+  const today = todayStr();
+  const todayCompletions = data.completions[today] || {};
+
+  const level = getLevelForXP(data.xp);
+  const currentLevelXP = getXPForLevel(level);
+  const nextLevelXP = getXPForLevel(level + 1);
+  const xpProgress = Math.min(100, Math.max(0, ((data.xp - currentLevelXP) / (nextLevelXP - currentLevelXP)) * 100));
+
+  const completedToday = activeHabits.filter(h => todayCompletions[h.id]?.completed).length;
+  const thresholdMet = data.settings.thresholdType === 'percentage'
+    ? activeHabits.length > 0 && (completedToday / activeHabits.length * 100) >= data.settings.thresholdValue
+    : completedToday >= data.settings.thresholdValue;
+
+  // Streak calculator
+  const getStreak = useCallback((habitId) => {
+    let current = 0;
+    let best = 0;
+    let d = new Date();
+    const todayComplete = data.completions[dateStr(d)]?.[habitId]?.completed;
+    if (todayComplete) current = 1;
+
+    let tempD = new Date(d);
+    tempD.setDate(tempD.getDate() - 1);
+    while (true) {
+      const ds = dateStr(tempD);
+      const comp = data.completions[ds]?.[habitId]?.completed;
+      const frozen = data.freezeLog[ds]?.[habitId];
+      if (comp || frozen) {
+        current++;
+        tempD.setDate(tempD.getDate() - 1);
+      } else {
+        break;
+      }
+    }
+
+    if (!todayComplete) {
+      current = 0;
+      let tempD2 = new Date(d);
+      tempD2.setDate(tempD2.getDate() - 1);
+      while (true) {
+        const ds = dateStr(tempD2);
+        const comp = data.completions[ds]?.[habitId]?.completed;
+        const frozen = data.freezeLog[ds]?.[habitId];
+        if (comp || frozen) {
+          current++;
+          tempD2.setDate(tempD2.getDate() - 1);
+        } else break;
+      }
+    }
+
+    const allDates = Object.keys(data.completions).sort();
+    let tempStreak = 0;
+    for (let i = 0; i < allDates.length; i++) {
+      if (data.completions[allDates[i]]?.[habitId]?.completed || data.freezeLog[allDates[i]]?.[habitId]) {
+        tempStreak++;
+        best = Math.max(best, tempStreak);
+      } else {
+        tempStreak = 0;
+      }
+    }
+    best = Math.max(best, current);
+    return { current, best };
+  }, [data.completions, data.freezeLog]);
+
+  // Toggle habit completion
+  const toggleHabit = useCallback((habitId, e) => {
+    const wasCompleted = data.completions[today]?.[habitId]?.completed;
+    update(d => {
+      if (!d.completions[today]) d.completions[today] = {};
+      if (wasCompleted) {
+        d.completions[today][habitId] = { completed: false, timestamp: null };
+        d.xp = Math.max(0, d.xp - 10);
+      } else {
+        d.completions[today][habitId] = { completed: true, timestamp: new Date().toISOString() };
+        d.xp += 10;
+        const newLevel = getLevelForXP(d.xp);
+        const oldLevel = getLevelForXP(d.xp - 10);
+        if (newLevel > oldLevel) {
+          setTimeout(() => { playLevelUpChime(); fireConfetti({ count: 120, spread: 90 }); }, 250);
+        }
+      }
+    });
+
+    if (!wasCompleted) {
+      if (data.settings.soundEnabled) playCompletionChime();
+      const streak = getStreak(habitId);
+      if (streak.current > 0 && (streak.current + 1) % 7 === 0) {
+        setTimeout(() => { playStreakChime(); fireConfetti({ count: 90, spread: 80 }); }, 250);
+      } else {
+        const rect = e?.currentTarget?.getBoundingClientRect();
+        if (rect) {
+          fireConfetti({
+            count: 35,
+            spread: 55,
+            origin: {
+              x: (rect.left + rect.width / 2) / window.innerWidth,
+              y: (rect.top + rect.height / 2) / window.innerHeight
+            }
+          });
+        } else {
+          fireConfetti({ count: 35, spread: 55 });
+        }
+      }
+    }
+  }, [data, update, getStreak, today]);
+
+  // Use streak freeze
+  const useStreakFreeze = useCallback((habitId) => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yd = dateStr(yesterday);
+    update(d => {
+      if (d.streakFreezes <= 0) return;
+      if (!d.freezeLog[yd]) d.freezeLog[yd] = {};
+      d.freezeLog[yd][habitId] = true;
+      d.streakFreezes--;
+    });
+  }, [update]);
+
+  // Add / Edit habit with complete validation
+  const saveHabit = useCallback((habit) => {
+    if (!habit || !habit.title || !habit.title.trim()) return;
+    update(d => {
+      if (!Array.isArray(d.habits)) d.habits = [];
+      const idx = d.habits.findIndex(h => h.id === habit.id);
+      if (idx >= 0) {
+        d.habits[idx] = { ...d.habits[idx], ...habit, title: habit.title.trim() };
+      } else {
+        d.habits.unshift({
+          ...habit,
+          id: genId(),
+          title: habit.title.trim(),
+          archived: false,
+          createdAt: new Date().toISOString()
+        });
+      }
+    });
+    setShowHabitForm(false);
+    setEditHabit(null);
+  }, [update]);
+
+  const deleteHabit = useCallback((id) => {
+    update(d => {
+      d.habits = d.habits.filter(h => h.id !== id);
+    });
+  }, [update]);
+
+  const archiveHabit = useCallback((id) => {
+    update(d => {
+      const h = d.habits.find(item => item.id === id);
+      if (h) h.archived = !h.archived;
+    });
+  }, [update]);
+
+  const setReflection = useCallback((date, text) => {
+    update(d => { d.reflections[date] = text; });
+  }, [update]);
+
+  // Export JSON backup
+  const exportData = () => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `habitflow-backup-${todayStr()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Import JSON backup
+  const importData = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const imported = JSON.parse(ev.target.result);
+        if (imported && typeof imported === 'object') {
+          setData({
+            ...DEFAULT_DATA,
+            ...imported,
+            habits: Array.isArray(imported.habits) ? imported.habits : [],
+          });
+          setShowData(false);
+          alert('Data imported successfully!');
+        } else {
+          alert('Invalid file format.');
+        }
+      } catch {
+        alert('Invalid JSON file.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const navItems = [
+    { id: 'today', label: 'Today', icon: 'Sun' },
+    { id: 'heatmap', label: 'Heatmap', icon: 'Calendar' },
+    { id: 'stats', label: 'Analytics', icon: 'BarChart' },
+  ];
+
+  const renderIcon = (name, props = {}) => {
+    const IconComp = Icons[name];
+    return IconComp ? <IconComp {...props} /> : null;
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#09090b] text-[#f4f4f5] selection:bg-white selection:text-black">
+      {/* ── TOP HEADER ── */}
+      <header className="glass sticky top-0 z-40 px-4 md:px-8 py-3.5 border-b border-[#27272a] flex items-center justify-between">
+        {/* Brand */}
+        <div className="flex items-center gap-3">
+          <button className="md:hidden p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800" onClick={() => setMobileMenu(!mobileMenu)}>
+            <Icons.Menu size={20}/>
+          </button>
+          <div className="flex items-center gap-2.5 cursor-pointer" onClick={() => setView('today')}>
+            <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-black font-black">
+              <Icons.Sparkles size={18}/>
+            </div>
+            <span className="text-lg font-bold tracking-tight text-white">HabitFlow</span>
+          </div>
+        </div>
+
+        {/* Level & XP Shimmer Bar */}
+        <div className="hidden sm:flex items-center gap-3 flex-1 max-w-xs mx-6 px-3 py-1.5 rounded-full bg-zinc-900 border border-zinc-800">
+          <div className="flex items-center gap-1 text-white font-semibold text-xs tracking-wide">
+            <Icons.Zap size={13}/> Lv.{level}
+          </div>
+          <div className="flex-1 h-2 bg-zinc-800 rounded-full overflow-hidden">
+            <div className="xp-bar-fill h-full rounded-full transition-all duration-500" style={{ width: `${xpProgress}%` }}/>
+          </div>
+          <span className="text-[11px] text-zinc-400 font-mono">{data.xp} XP</span>
+        </div>
+
+        {/* Desktop Navigation Tabs */}
+        <nav className="hidden md:flex items-center gap-1.5 bg-zinc-900 p-1 rounded-xl border border-zinc-800">
+          {navItems.map(n => (
+            <button
+              key={n.id}
+              onClick={() => setView(n.id)}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all flex items-center gap-1.5 ${
+                view === n.id ? 'bg-white text-black shadow-sm' : 'text-zinc-400 hover:text-white hover:bg-zinc-800/80'
+              }`}
+            >
+              {renderIcon(n.icon, { size: 14 })} {n.label}
+            </button>
+          ))}
+        </nav>
+
+        {/* Header Right Actions */}
+        <div className="flex items-center gap-2">
+          {/* Primary Quick Add Habit Button */}
+          <button
+            onClick={() => { setEditHabit(null); setShowHabitForm(true); }}
+            className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-black font-semibold text-xs flex items-center gap-1.5 transition-colors shadow-sm"
+          >
+            <Icons.Plus size={15}/> <span className="hidden sm:inline">New Habit</span>
+          </button>
+
+          {/* Streak Freeze Badge */}
+          <div
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 text-xs font-medium cursor-help"
+            title={`${data.streakFreezes} streak freeze tokens remaining`}
+          >
+            <Icons.Snowflake size={14} className="text-white"/>
+            <span>{data.streakFreezes}</span>
+          </div>
+
+          <button
+            onClick={() => setShowSettings(true)}
+            className="p-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-zinc-800 transition-colors"
+            title="Settings"
+          >
+            <Icons.Settings size={16}/>
+          </button>
+          <button
+            onClick={() => setShowData(true)}
+            className="p-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-zinc-800 transition-colors"
+            title="Backup & Restore"
+          >
+            <Icons.Download size={16}/>
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileMenu && (
+        <div className="md:hidden glass border-b border-zinc-800 px-4 py-3 flex gap-2 animate-fadeIn z-30">
+          {navItems.map(n => (
+            <button
+              key={n.id}
+              onClick={() => { setView(n.id); setMobileMenu(false); }}
+              className={`flex-1 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                view === n.id ? 'bg-white text-black' : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
+              }`}
+            >
+              {renderIcon(n.icon, { size: 14 })} {n.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Mobile XP Bar */}
+      <div className="sm:hidden px-4 py-2 bg-zinc-900 border-b border-zinc-800 flex items-center gap-2">
+        <span className="text-white font-semibold text-xs flex items-center gap-1"><Icons.Zap size={11}/> Lv.{level}</span>
+        <div className="flex-1 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+          <div className="xp-bar-fill h-full rounded-full" style={{ width: `${xpProgress}%` }}/>
+        </div>
+        <span className="text-[10px] text-zinc-400 font-mono">{data.xp} XP</span>
+      </div>
+
+      {/* ── MAIN CONTENT ── */}
+      <main className="flex-1 p-4 md:p-8 max-w-5xl mx-auto w-full">
+        {view === 'today' && (
+          <TodayView
+            habits={activeHabits}
+            archivedHabits={archivedHabits}
+            completions={todayCompletions}
+            toggleHabit={toggleHabit}
+            getStreak={getStreak}
+            onAdd={() => { setEditHabit(null); setShowHabitForm(true); }}
+            onEdit={(h) => { setEditHabit(h); setShowHabitForm(true); }}
+            onDelete={deleteHabit}
+            onArchive={archiveHabit}
+            onTimer={setShowTimer}
+            onStreakFreeze={useStreakFreeze}
+            thresholdMet={thresholdMet}
+            completedCount={completedToday}
+            totalCount={activeHabits.length}
+            settings={data.settings}
+            streakFreezes={data.streakFreezes}
+            showArchived={showArchived}
+            setShowArchived={setShowArchived}
+            renderIcon={renderIcon}
+          />
+        )}
+        {view === 'heatmap' && (
+          <HeatmapView
+            data={data}
+            activeHabits={activeHabits}
+            level={level}
+            settings={data.settings}
+            reflections={data.reflections}
+            setReflection={setReflection}
+            renderIcon={renderIcon}
+            update={update}
+          />
+        )}
+        {view === 'stats' && (
+          <StatsView
+            data={data}
+            activeHabits={activeHabits}
+            level={level}
+            xp={data.xp}
+            xpProgress={xpProgress}
+            getStreak={getStreak}
+            renderIcon={renderIcon}
+          />
+        )}
+      </main>
+
+      {/* ── MODALS ── */}
+      {showHabitForm && (
+        <HabitFormModal
+          habit={editHabit}
+          onSave={saveHabit}
+          onClose={() => { setShowHabitForm(false); setEditHabit(null); }}
+          renderIcon={renderIcon}
+        />
+      )}
+      {showTimer && (
+        <FocusTimerModal
+          habit={showTimer}
+          onClose={() => setShowTimer(null)}
+          onComplete={(id) => {
+            const fakeEvent = { currentTarget: { getBoundingClientRect: () => ({ left: window.innerWidth/2, top: window.innerHeight/2, width: 40, height: 40 }) } };
+            if (!data.completions[todayStr()]?.[id]?.completed) toggleHabit(id, fakeEvent);
+            setShowTimer(null);
+          }}
+          renderIcon={renderIcon}
+          soundEnabled={data.settings.soundEnabled}
+        />
+      )}
+      {showSettings && (
+        <SettingsModal
+          settings={data.settings}
+          update={update}
+          onClose={() => setShowSettings(false)}
+          streakFreezes={data.streakFreezes}
+          renderIcon={renderIcon}
+        />
+      )}
+      {showData && (
+        <DataModal
+          onExport={exportData}
+          onImport={importData}
+          onClose={() => setShowData(false)}
+          renderIcon={renderIcon}
+        />
+      )}
+    </div>
+  );
+}
+
+// ─── TODAY VIEW COMPONENT ───
+function TodayView({
+  habits, archivedHabits, completions, toggleHabit, getStreak,
+  onAdd, onEdit, onDelete, onArchive, onTimer, onStreakFreeze,
+  thresholdMet, completedCount, totalCount, settings, streakFreezes,
+  showArchived, setShowArchived, renderIcon
+}) {
+  const progress = totalCount > 0 ? (completedCount / totalCount * 100) : 0;
+
+  // Group habits by category
+  const grouped = useMemo(() => {
+    const g = {};
+    CATEGORIES.forEach(c => {
+      g[c.id] = habits.filter(h => h.category === c.id);
+    });
+    // Uncategorized fallback
+    const validCatIds = new Set(CATEGORIES.map(c => c.id));
+    const uncategorized = habits.filter(h => !validCatIds.has(h.category));
+    if (uncategorized.length > 0) {
+      g['other'] = uncategorized;
+    }
+    return g;
+  }, [habits]);
+
+  const formattedDate = new Date().toLocaleDateString('en-US', {
+    weekday: 'long', month: 'short', day: 'numeric'
+  });
+
+  return (
+    <div className="animate-fadeIn space-y-6">
+      {/* ── DAILY SUMMARY & PROGRESS ── */}
+      <div className="glass rounded-2xl p-6 border border-zinc-800">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-xl font-bold tracking-tight text-white">Daily Checklist</h2>
+              {thresholdMet && (
+                <span className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white text-black animate-pulse">
+                  Goal Met
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-zinc-400 mt-1 font-mono">{formattedDate}</p>
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-5">
+            <div className="text-right">
+              <div className="text-2xl font-black tracking-tight">
+                <span className="text-white">{completedCount}</span>
+                <span className="text-zinc-600"> / {totalCount}</span>
+              </div>
+              <p className="text-[11px] text-zinc-400">
+                Target: {settings.thresholdType === 'percentage' ? `${settings.thresholdValue}%` : `${settings.thresholdValue} habits`}
+              </p>
+            </div>
+            <button
+              onClick={onAdd}
+              className="px-4 py-2 rounded-xl bg-white hover:bg-zinc-200 text-black font-semibold text-xs transition-colors flex items-center gap-1.5 shadow-sm"
+            >
+              <Icons.Plus size={15}/> Add Habit
+            </button>
+          </div>
+        </div>
+
+        {/* Progress bar */}
+        <div className="h-2.5 bg-zinc-800 rounded-full overflow-hidden">
+          <div
+            className="h-full rounded-full transition-all duration-500 bg-white"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+      </div>
+
+      {/* ── HABIT LIST ── */}
+      {habits.length === 0 ? (
+        <div className="glass rounded-2xl p-12 text-center border border-zinc-800 border-dashed">
+          <div className="w-12 h-12 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center mx-auto mb-3 text-zinc-400">
+            <Icons.Target size={24}/>
+          </div>
+          <h3 className="text-base font-semibold text-white">No active habits</h3>
+          <p className="text-xs text-zinc-400 mt-1 mb-5 max-w-xs mx-auto">
+            Build consistency by adding habits for your daily routine.
+          </p>
+          <button
+            onClick={onAdd}
+            className="px-5 py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black font-semibold text-xs inline-flex items-center gap-2 transition-colors shadow-sm"
+          >
+            <Icons.Plus size={16}/> Create Your First Habit
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {CATEGORIES.map(cat => {
+            const catHabits = grouped[cat.id];
+            if (!catHabits || catHabits.length === 0) return null;
+            return (
+              <div key={cat.id} className="space-y-2.5">
+                <div className="flex items-center justify-between px-1">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-2">
+                    {renderIcon(cat.icon, { size: 13, className: 'text-zinc-300' })}
+                    <span>{cat.label}</span>
+                    <span className="text-[10px] text-zinc-600 font-mono">({catHabits.length})</span>
+                  </h3>
+                </div>
+                <div className="space-y-2">
+                  {catHabits.map((habit, i) => (
+                    <HabitCard
+                      key={habit.id}
+                      habit={habit}
+                      completed={completions[habit.id]?.completed}
+                      streak={getStreak(habit.id)}
+                      onToggle={(e) => toggleHabit(habit.id, e)}
+                      onEdit={() => onEdit(habit)}
+                      onDelete={() => onDelete(habit.id)}
+                      onArchive={() => onArchive(habit.id)}
+                      onTimer={() => onTimer(habit)}
+                      onStreakFreeze={() => onStreakFreeze(habit.id)}
+                      streakFreezes={streakFreezes}
+                      renderIcon={renderIcon}
+                      index={i}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+
+          {/* Uncategorized habits if any */}
+          {grouped['other'] && grouped['other'].length > 0 && (
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400 px-1">Other Habits</h3>
+              <div className="space-y-2">
+                {grouped['other'].map((habit, i) => (
+                  <HabitCard
+                    key={habit.id}
+                    habit={habit}
+                    completed={completions[habit.id]?.completed}
+                    streak={getStreak(habit.id)}
+                    onToggle={(e) => toggleHabit(habit.id, e)}
+                    onEdit={() => onEdit(habit)}
+                    onDelete={() => onDelete(habit.id)}
+                    onArchive={() => onArchive(habit.id)}
+                    onTimer={() => onTimer(habit)}
+                    onStreakFreeze={() => onStreakFreeze(habit.id)}
+                    streakFreezes={streakFreezes}
+                    renderIcon={renderIcon}
+                    index={i}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── ARCHIVED HABITS SECTION ── */}
+      {archivedHabits.length > 0 && (
+        <div className="pt-2">
+          <button
+            onClick={() => setShowArchived(!showArchived)}
+            className="flex items-center gap-2 text-zinc-500 hover:text-zinc-300 text-xs font-medium transition-colors"
+          >
+            <Icons.Archive size={14}/> Archived Habits ({archivedHabits.length})
+            <span className={`transform transition-transform ${showArchived ? 'rotate-180' : ''}`}><Icons.ChevronDown size={12}/></span>
+          </button>
+          {showArchived && (
+            <div className="mt-3 space-y-2 animate-fadeIn">
+              {archivedHabits.map(h => (
+                <div key={h.id} className="glass rounded-xl p-3 flex items-center justify-between opacity-60 hover:opacity-100 transition-opacity">
+                  <div className="flex items-center gap-3">
+                    <span className="text-zinc-400">{renderIcon(h.icon, { size: 16 })}</span>
+                    <span className="text-xs line-through text-zinc-400">{h.title}</span>
+                  </div>
+                  <button
+                    onClick={() => onArchive(h.id)}
+                    className="text-xs text-white hover:underline flex items-center gap-1.5"
+                  >
+                    <Icons.Unarchive size={13}/> Restore
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Floating Action Button */}
+      {habits.length > 0 && (
+        <button
+          onClick={onAdd}
+          className="fixed bottom-6 right-6 w-12 h-12 bg-white hover:bg-zinc-200 text-black rounded-full shadow-2xl flex items-center justify-center transition-all hover:scale-110 z-30 font-bold"
+          title="Add New Habit"
+        >
+          <Icons.Plus size={22}/>
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ─── HABIT CARD COMPONENT ───
+function HabitCard({ habit, completed, streak, onToggle, onEdit, onDelete, onArchive, onTimer, onStreakFreeze, streakFreezes, renderIcon, index }) {
+  const [showMenu, setShowMenu] = useState(false);
+  const [ripples, setRipples] = useState([]);
+  const cardRef = useRef(null);
+
+  const addRipple = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ripple = { x: e.clientX - rect.left, y: e.clientY - rect.top, id: Date.now() };
+    setRipples(prev => [...prev, ripple]);
+    setTimeout(() => setRipples(prev => prev.filter(r => r.id !== ripple.id)), 550);
+  };
+
+  return (
+    <div
+      ref={cardRef}
+      className={`glass glass-hover rounded-xl p-3.5 transition-all duration-200 ${
+        completed ? 'border-zinc-700 bg-zinc-950/70' : 'border-zinc-800'
+      }`}
+    >
+      <div className="flex items-center gap-3.5">
+        {/* Crisp Monochrome Check Circle */}
+        <button
+          onClick={(e) => { addRipple(e); onToggle(e); }}
+          className={`check-circle relative w-8 h-8 rounded-full border flex items-center justify-center flex-shrink-0 overflow-hidden ${
+            completed
+              ? 'bg-white border-white text-black'
+              : 'border-zinc-600 bg-zinc-900/80 text-transparent hover:border-white'
+          }`}
+          title={completed ? 'Completed' : 'Click to complete'}
+        >
+          <Icons.Check size={16} className={completed ? 'text-black opacity-100' : 'opacity-0'}/>
+          {ripples.map(r => (
+            <span key={r.id} className="ripple-effect" style={{ left: r.x - 6, top: r.y - 6, width: 12, height: 12 }}/>
+          ))}
+        </button>
+
+        {/* Habit Details */}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <span className={completed ? 'text-zinc-600' : 'text-zinc-300'}>
+              {renderIcon(habit.icon, { size: 14 })}
+            </span>
+            <span className={`text-sm font-medium tracking-tight truncate ${completed ? 'line-through text-zinc-500' : 'text-white'}`}>
+              {habit.title}
+            </span>
+          </div>
+          <div className="flex items-center gap-3 mt-0.5">
+            <span className="text-[11px] text-zinc-500 font-mono">
+              {FREQ_LABELS[habit.frequency] || habit.frequency}
+            </span>
+
+            {/* Streak Indicator */}
+            {streak.current > 0 && (
+              <span className="flex items-center gap-1 text-[11px] font-semibold text-zinc-200" title={`Current streak: ${streak.current} days`}>
+                <span className="animate-flame inline-block text-white"><Icons.Flame size={12}/></span>
+                <span>{streak.current}d</span>
+              </span>
+            )}
+
+            {streak.best > 0 && (
+              <span className="flex items-center gap-1 text-[11px] text-zinc-500" title={`Best streak: ${streak.best} days`}>
+                <Icons.Trophy size={11}/> {streak.best}d
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => onTimer()}
+            className="p-2 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors"
+            title="Focus Timer"
+          >
+            <Icons.Timer size={15}/>
+          </button>
+
+          <div className="relative">
+            <button
+              onClick={() => setShowMenu(!showMenu)}
+              className="p-2 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors"
+            >
+              <Icons.ChevronDown size={14}/>
+            </button>
+
+            {showMenu && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setShowMenu(false)}/>
+                <div className="absolute right-0 top-9 z-50 glass rounded-xl py-1.5 min-w-[170px] shadow-2xl border border-zinc-800 animate-fadeIn">
+                  <button
+                    onClick={() => { onEdit(); setShowMenu(false); }}
+                    className="w-full px-3.5 py-1.5 text-xs text-left hover:bg-zinc-800 flex items-center gap-2 text-zinc-200"
+                  >
+                    <Icons.Edit size={13}/> Edit Habit
+                  </button>
+                  {streakFreezes > 0 && streak.current > 0 && (
+                    <button
+                      onClick={() => { onStreakFreeze(); setShowMenu(false); }}
+                      className="w-full px-3.5 py-1.5 text-xs text-left hover:bg-zinc-800 flex items-center gap-2 text-zinc-300"
+                    >
+                      <Icons.Snowflake size={13}/> Use Streak Freeze
+                    </button>
+                  )}
+                  <button
+                    onClick={() => { onArchive(); setShowMenu(false); }}
+                    className="w-full px-3.5 py-1.5 text-xs text-left hover:bg-zinc-800 flex items-center gap-2 text-zinc-400"
+                  >
+                    <Icons.Archive size={13}/> Archive
+                  </button>
+                  <button
+                    onClick={() => { if (confirm('Are you sure you want to delete this habit?')) onDelete(); setShowMenu(false); }}
+                    className="w-full px-3.5 py-1.5 text-xs text-left hover:bg-zinc-800 flex items-center gap-2 text-red-400"
+                  >
+                    <Icons.Trash size={13}/> Delete
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── HABIT FORM MODAL (CREATE / EDIT) ───
+function HabitFormModal({ habit, onSave, onClose, renderIcon }) {
+  const [title, setTitle] = useState(habit ? habit.title : '');
+  const [category, setCategory] = useState(habit ? habit.category : 'health');
+  const [frequency, setFrequency] = useState(habit ? habit.frequency : 'daily');
+  const [icon, setIcon] = useState(habit ? habit.icon : 'Heart');
+  const [color, setColor] = useState(habit ? (habit.color || '#ffffff') : '#ffffff');
+  const [error, setError] = useState('');
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (!title.trim()) {
+      setError('Please provide a habit name');
+      return;
+    }
+    onSave({
+      id: habit ? habit.id : undefined,
+      title: title.trim(),
+      category,
+      frequency,
+      icon,
+      color,
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 modal-overlay z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="glass rounded-2xl w-full max-w-md p-6 animate-bounceIn border border-zinc-800" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-5">
+          <h2 className="text-base font-bold text-white tracking-tight">{habit ? 'Edit Habit' : 'Create New Habit'}</h2>
+          <button onClick={onClose} className="p-1 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white"><Icons.X size={18}/></button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Title */}
+          <div>
+            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">Habit Title *</label>
+            <input
+              type="text"
+              value={title}
+              onChange={e => { setTitle(e.target.value); setError(''); }}
+              className={`w-full bg-zinc-900 border rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 outline-none transition-colors ${
+                error ? 'border-red-500' : 'border-zinc-700 focus:border-white'
+              }`}
+              placeholder="e.g. Read for 20 minutes, 100 pushups, Meditate"
+              autoFocus
+            />
+            {error && <p className="text-xs text-red-400 mt-1">{error}</p>}
+          </div>
+
+          {/* Category */}
+          <div>
+            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">Category</label>
+            <div className="grid grid-cols-2 gap-2">
+              {CATEGORIES.map(c => (
+                <button
+                  type="button"
+                  key={c.id}
+                  onClick={() => setCategory(c.id)}
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all border ${
+                    category === c.id
+                      ? 'bg-white text-black border-white'
+                      : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:border-zinc-600'
+                  }`}
+                >
+                  {renderIcon(c.icon, { size: 14 })} {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Frequency */}
+          <div>
+            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">Target Frequency</label>
+            <div className="flex flex-wrap gap-1.5">
+              {FREQUENCIES.map(f => (
+                <button
+                  type="button"
+                  key={f}
+                  onClick={() => setFrequency(f)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                    frequency === f
+                      ? 'bg-white text-black font-semibold'
+                      : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
+                  }`}
+                >
+                  {FREQ_LABELS[f]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Icon */}
+          <div>
+            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">Icon</label>
+            <div className="grid grid-cols-7 gap-1.5">
+              {HABIT_ICONS.map(ic => (
+                <button
+                  type="button"
+                  key={ic}
+                  onClick={() => setIcon(ic)}
+                  className={`h-9 rounded-lg flex items-center justify-center transition-all ${
+                    icon === ic
+                      ? 'bg-white text-black'
+                      : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
+                  }`}
+                >
+                  {renderIcon(ic, { size: 15 })}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Neutral / Monochrome Accent */}
+          <div>
+            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">Shade Accent</label>
+            <div className="flex flex-wrap gap-2">
+              {HABIT_COLORS.map(c => (
+                <button
+                  type="button"
+                  key={c}
+                  onClick={() => setColor(c)}
+                  className={`w-7 h-7 rounded-full border transition-all ${
+                    color === c ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-900 scale-110' : 'hover:scale-105 border-zinc-700'
+                  }`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Submit */}
+          <div className="pt-2">
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black font-semibold text-sm transition-colors shadow-sm"
+            >
+              {habit ? 'Save Changes' : 'Create Habit'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ─── FOCUS TIMER MODAL ───
+function FocusTimerModal({ habit, onClose, onComplete, renderIcon, soundEnabled }) {
+  const [duration, setDuration] = useState(25 * 60);
+  const [timeLeft, setTimeLeft] = useState(25 * 60);
+  const [isRunning, setIsRunning] = useState(false);
+  const [isStarted, setIsStarted] = useState(false);
+  const intervalRef = useRef(null);
+
+  useEffect(() => {
+    if (isRunning && timeLeft > 0) {
+      intervalRef.current = setInterval(() => {
+        setTimeLeft(prev => {
+          if (prev <= 1) {
+            clearInterval(intervalRef.current);
+            setIsRunning(false);
+            if (soundEnabled) playStreakChime();
+            fireConfetti({ count: 90, spread: 80 });
+            setTimeout(() => onComplete(habit.id), 800);
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    }
+    return () => clearInterval(intervalRef.current);
+  }, [isRunning, timeLeft, habit.id, onComplete, soundEnabled]);
+
+  const formatTime = (s) => `${Math.floor(s/60).toString().padStart(2,'0')}:${(s%60).toString().padStart(2,'0')}`;
+  const progress = isStarted ? ((duration - timeLeft) / duration * 100) : 0;
+  const presets = [5, 15, 25, 45, 60];
+
+  return (
+    <div className="fixed inset-0 modal-overlay z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="glass rounded-2xl w-full max-w-sm p-6 animate-bounceIn text-center border border-zinc-800" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-sm font-bold text-white flex items-center gap-2">
+            <Icons.Timer size={16}/> Focus Timer
+          </h2>
+          <button onClick={onClose} className="p-1 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white"><Icons.X size={18}/></button>
+        </div>
+
+        <div className="flex items-center justify-center gap-2 mb-6">
+          <span className="text-zinc-300">{renderIcon(habit.icon, { size: 15 })}</span>
+          <span className="text-sm font-semibold text-white">{habit.title}</span>
+        </div>
+
+        {/* Circular Countdown Ring */}
+        <div className="relative w-44 h-44 mx-auto mb-6">
+          <svg className="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
+            <circle cx="50" cy="50" r="44" fill="none" stroke="#27272a" strokeWidth="4"/>
+            <circle
+              cx="50" cy="50" r="44" fill="none" stroke="#ffffff" strokeWidth="4"
+              strokeLinecap="round"
+              strokeDasharray={`${2 * Math.PI * 44}`}
+              strokeDashoffset={`${2 * Math.PI * 44 * (1 - progress / 100)}`}
+              className="transition-all duration-1000"
+            />
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <span className="text-3xl font-black font-mono tracking-tight text-white">{formatTime(timeLeft)}</span>
+            <span className="text-[11px] text-zinc-500 mt-1 uppercase tracking-wider font-semibold">
+              {isRunning ? 'Focusing' : (isStarted ? 'Paused' : 'Ready')}
+            </span>
+          </div>
+        </div>
+
+        {/* Preset Buttons */}
+        {!isStarted && (
+          <div className="flex gap-1.5 justify-center mb-5">
+            {presets.map(m => (
+              <button
+                key={m}
+                onClick={() => { setDuration(m * 60); setTimeLeft(m * 60); }}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
+                  duration === m * 60
+                    ? 'bg-white text-black font-semibold'
+                    : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800'
+                }`}
+              >
+                {m}m
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Controls */}
+        <div className="flex gap-2 justify-center">
+          {!isStarted ? (
+            <button
+              onClick={() => { setIsStarted(true); setIsRunning(true); }}
+              className="px-6 py-2.5 bg-white hover:bg-zinc-200 text-black rounded-xl font-semibold text-xs flex items-center gap-1.5 transition-colors shadow-sm"
+            >
+              <Icons.Play size={14}/> Start Session
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={() => setIsRunning(!isRunning)}
+                className="px-5 py-2 bg-white hover:bg-zinc-200 text-black rounded-xl font-semibold text-xs flex items-center gap-1.5 transition-colors"
+              >
+                {isRunning ? <><Icons.Pause size={14}/> Pause</> : <><Icons.Play size={14}/> Resume</>}
+              </button>
+              <button
+                onClick={() => { setIsStarted(false); setIsRunning(false); setTimeLeft(duration); }}
+                className="p-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-xl text-zinc-400 hover:text-white transition-colors"
+                title="Reset"
+              >
+                <Icons.RotateCcw size={15}/>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── DYNAMIC HEATMAP VIEW ───
+function HeatmapView({ data, activeHabits, level, settings, reflections, setReflection, renderIcon, update }) {
+  const [tooltip, setTooltip] = useState(null);
+  const [editReflection, setEditReflection] = useState(null);
+  const [reflText, setReflText] = useState('');
+  const containerRef = useRef(null);
+
+  const themeKey = settings.theme || 'noir';
+  const theme = HEATMAP_THEMES[themeKey] || HEATMAP_THEMES.noir;
+  const currentYear = new Date().getFullYear();
+  const today = new Date();
+
+  // Generate calendar days for the current year
+  const cells = useMemo(() => {
+    const result = [];
+    const startDate = new Date(currentYear, 0, 1);
+    const startDay = startDate.getDay();
+
+    for (let i = 0; i < startDay; i++) result.push(null);
+
+    const d = new Date(startDate);
+    while (d <= today && d.getFullYear() === currentYear) {
+      const ds = dateStr(d);
+      const dayCompletions = data.completions[ds] || {};
+      const completedCount = activeHabits.filter(h => dayCompletions[h.id]?.completed).length;
+      const totalCount = activeHabits.length;
+      const ratio = totalCount > 0 ? completedCount / totalCount : 0;
+
+      let cellLevel = 0;
+      if (completedCount > 0) {
+        if (ratio >= 1) cellLevel = 4;
+        else if (ratio >= 0.75) cellLevel = 3;
+        else if (ratio >= 0.5) cellLevel = 2;
+        else cellLevel = 1;
+      }
+
+      // Check if threshold is met
+      const thresholdMet = settings.thresholdType === 'percentage'
+        ? totalCount > 0 && (ratio * 100) >= settings.thresholdValue
+        : completedCount >= settings.thresholdValue;
+
+      result.push({
+        date: ds,
+        dateObj: new Date(d),
+        completedCount,
+        totalCount,
+        ratio,
+        level: cellLevel,
+        thresholdMet,
+        habits: activeHabits.map(h => ({
+          id: h.id,
+          title: h.title,
+          icon: h.icon,
+          completed: dayCompletions[h.id]?.completed || false,
+          timestamp: dayCompletions[h.id]?.timestamp || null,
+        })),
+      });
+      d.setDate(d.getDate() + 1);
+    }
+    return result;
+  }, [data.completions, activeHabits, settings, currentYear]);
+
+  const weeks = useMemo(() => {
+    const w = [];
+    for (let i = 0; i < cells.length; i += 7) w.push(cells.slice(i, i + 7));
+    return w;
+  }, [cells]);
+
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const dayLabels = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+
+  // Month label positions
+  const monthLabels = useMemo(() => {
+    const labels = [];
+    let lastMonth = -1;
+    weeks.forEach((week, wi) => {
+      week.forEach(cell => {
+        if (cell && cell.dateObj) {
+          const m = cell.dateObj.getMonth();
+          if (m !== lastMonth) {
+            labels.push({ month: months[m], weekIndex: wi });
+            lastMonth = m;
+          }
+        }
+      });
+    });
+    return labels;
+  }, [weeks]);
+
+  const availableThemes = Object.entries(HEATMAP_THEMES).map(([key, t]) => ({
+    key, ...t, unlocked: level >= t.reqLevel,
+  }));
+
+  return (
+    <div className="animate-fadeIn space-y-6">
+      {/* Header Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
+            <Icons.Calendar size={20}/> {currentYear} Habit Heatmap
+          </h2>
+          <p className="text-xs text-zinc-400 mt-0.5">
+            Auto-fill threshold: {settings.thresholdType === 'percentage' ? `${settings.thresholdValue}% completion` : `${settings.thresholdValue} habits completed`}
+          </p>
+        </div>
+
+        {/* Theme Selector */}
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-zinc-400">Palette:</span>
+          <select
+            value={settings.theme || 'noir'}
+            onChange={e => update(d => { d.settings.theme = e.target.value; })}
+            className="bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-white"
+          >
+            {availableThemes.map(t => (
+              <option key={t.key} value={t.key} disabled={!t.unlocked}>
+                {t.name} {!t.unlocked ? `(Unlocks Lv.${t.reqLevel})` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* ── HEATMAP GRID ── */}
+      <div className="glass rounded-2xl p-6 border border-zinc-800">
+        <div className="overflow-x-auto pb-2" ref={containerRef}>
+          <div style={{ minWidth: Math.max(weeks.length * 15 + 40, 680) }}>
+            {/* Months row */}
+            <div className="flex ml-8 mb-2 h-4 relative">
+              {monthLabels.map((ml, i) => (
+                <div
+                  key={i}
+                  className="text-[10px] text-zinc-500 font-mono absolute"
+                  style={{ left: ml.weekIndex * 15 }}
+                >
+                  {ml.month}
+                </div>
+              ))}
+            </div>
+
+            {/* Grid */}
+            <div className="flex gap-1">
+              {/* Day Labels */}
+              <div className="flex flex-col gap-[3px] mr-1 flex-shrink-0" style={{ width: 26 }}>
+                {dayLabels.map((d, i) => (
+                  <div key={i} className="text-[9px] text-zinc-600 flex items-center justify-end font-mono" style={{ height: 13 }}>
+                    {i % 2 === 1 ? d.slice(0, 2) : ''}
+                  </div>
+                ))}
+              </div>
+
+              {/* Weeks Columns */}
+              <div className="flex gap-[3px]">
+                {weeks.map((week, wi) => (
+                  <div key={wi} className="flex flex-col gap-[3px]">
+                    {Array.from({ length: 7 }, (_, di) => {
+                      const cell = week[di];
+                      if (!cell) {
+                        return <div key={di} style={{ width: 12, height: 12 }} className="rounded-sm opacity-0"/>;
+                      }
+                      const color = theme.levels[cell.level];
+                      const isThresholdGlow = cell.thresholdMet && cell.completedCount > 0;
+                      return (
+                        <div
+                          key={di}
+                          className="heatmap-cell rounded-sm cursor-pointer relative"
+                          style={{
+                            width: 12,
+                            height: 12,
+                            backgroundColor: color,
+                            boxShadow: isThresholdGlow ? '0 0 5px rgba(255,255,255,0.7)' : 'none',
+                            outline: cell.date === todayStr() ? '1px solid rgba(255,255,255,0.8)' : 'none',
+                          }}
+                          onMouseEnter={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setTooltip({ cell, x: rect.left + rect.width / 2, y: rect.top });
+                          }}
+                          onMouseLeave={() => setTooltip(null)}
+                          onClick={() => {
+                            setEditReflection(cell.date);
+                            setReflText(reflections[cell.date] || '');
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Legend */}
+        <div className="flex items-center justify-between mt-5 pt-4 border-t border-zinc-800/80 text-xs text-zinc-400 flex-wrap gap-2">
+          <div className="flex items-center gap-2">
+            <span>Inactive</span>
+            <div className="flex gap-1 items-center">
+              {theme.levels.map((c, i) => (
+                <div key={i} className="w-3 h-3 rounded-sm border border-zinc-800" style={{ backgroundColor: c }}/>
+              ))}
+            </div>
+            <span>Peak</span>
+          </div>
+          <div className="text-[11px] text-zinc-500 font-mono">
+            Click any cell to add daily reflection note
+          </div>
+        </div>
+      </div>
+
+      {/* Tooltip Card */}
+      {tooltip && (
+        <div
+          className="fixed z-50 pointer-events-none animate-fadeIn"
+          style={{
+            left: Math.min(Math.max(tooltip.x - 120, 10), window.innerWidth - 270),
+            top: Math.max(tooltip.y - 12, 10),
+            transform: 'translateY(-100%)'
+          }}
+        >
+          <div className="glass rounded-xl p-3.5 min-w-[240px] shadow-2xl border border-zinc-700 bg-zinc-950">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-bold text-white">
+                {new Date(tooltip.cell.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+              </span>
+              {tooltip.cell.thresholdMet && (
+                <span className="text-[10px] bg-white text-black font-bold px-1.5 py-0.2 rounded">Threshold Met</span>
+              )}
+            </div>
+            <div className="text-[11px] text-zinc-400 mb-2 font-mono">
+              {tooltip.cell.completedCount} of {tooltip.cell.totalCount} completed ({Math.round(tooltip.cell.ratio * 100)}%)
+            </div>
+
+            {tooltip.cell.habits.filter(h => h.completed).length > 0 ? (
+              <div className="space-y-1 my-1">
+                {tooltip.cell.habits.filter(h => h.completed).map(h => (
+                  <div key={h.id} className="flex items-center gap-1.5 text-xs text-zinc-300">
+                    <Icons.Check size={11} className="text-white"/>
+                    <span className="truncate">{h.title}</span>
+                    {h.timestamp && (
+                      <span className="text-[10px] text-zinc-500 font-mono ml-auto">
+                        {new Date(h.timestamp).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-zinc-600 italic">No habits recorded</p>
+            )}
+
+            {reflections[tooltip.cell.date] && (
+              <div className="mt-2 pt-2 border-t border-zinc-800 text-[11px] text-zinc-300 italic">
+                "{reflections[tooltip.cell.date]}"
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Reflection Note Modal */}
+      {editReflection && (
+        <div className="fixed inset-0 modal-overlay z-50 flex items-center justify-center p-4" onClick={() => setEditReflection(null)}>
+          <div className="glass rounded-2xl w-full max-w-sm p-5 animate-bounceIn border border-zinc-800" onClick={e => e.stopPropagation()}>
+            <h3 className="text-sm font-bold text-white mb-1">
+              Reflection — {new Date(editReflection + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+            </h3>
+            <p className="text-xs text-zinc-400 mb-3">Add notes about your focus, wins, or feelings today.</p>
+            <textarea
+              value={reflText}
+              onChange={e => setReflText(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-700 rounded-xl p-3 text-xs text-white outline-none focus:border-white resize-none"
+              rows={4}
+              placeholder="What went well today? What will you improve tomorrow?"
+              autoFocus
+            />
+            <div className="flex gap-2 mt-3 justify-end">
+              <button
+                onClick={() => setEditReflection(null)}
+                className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white rounded-lg text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => { setReflection(editReflection, reflText); setEditReflection(null); }}
+                className="px-4 py-1.5 bg-white hover:bg-zinc-200 text-black font-semibold rounded-lg text-xs"
+              >
+                Save Note
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── ANALYTICS & STATS VIEW ───
+function StatsView({ data, activeHabits, level, xp, xpProgress, getStreak, renderIcon }) {
+  const totalCompletions = useMemo(() => {
+    let count = 0;
+    Object.values(data.completions).forEach(day => {
+      Object.values(day).forEach(h => { if (h.completed) count++; });
+    });
+    return count;
+  }, [data.completions]);
+
+  const bestOverallStreak = useMemo(() => {
+    let best = 0;
+    activeHabits.forEach(h => {
+      const s = getStreak(h.id);
+      best = Math.max(best, s.best);
+    });
+    return best;
+  }, [activeHabits, getStreak]);
+
+  const activeDays = useMemo(() => {
+    return Object.keys(data.completions).filter(date => {
+      const day = data.completions[date];
+      return Object.values(day).some(h => h.completed);
+    }).length;
+  }, [data.completions]);
+
+  const currentLevelXP = getXPForLevel(level);
+  const nextLevelXP = getXPForLevel(level + 1);
+
+  // 7-Week completion rates
+  const weeklyData = useMemo(() => {
+    const weeks = [];
+    const d = new Date();
+    for (let w = 6; w >= 0; w--) {
+      const weekStart = new Date(d);
+      weekStart.setDate(weekStart.getDate() - w * 7 - weekStart.getDay());
+      let completed = 0, total = 0;
+      for (let day = 0; day < 7; day++) {
+        const dayDate = new Date(weekStart);
+        dayDate.setDate(dayDate.getDate() + day);
+        const ds = dateStr(dayDate);
+        if (dayDate <= d) {
+          const dayComp = data.completions[ds] || {};
+          activeHabits.forEach(h => {
+            total++;
+            if (dayComp[h.id]?.completed) completed++;
+          });
+        }
+      }
+      weeks.push({ completed, total, rate: total > 0 ? Math.round(completed / total * 100) : 0 });
+    }
+    return weeks;
+  }, [data.completions, activeHabits]);
+
+  // Habit leaderboard
+  const topHabits = useMemo(() => {
+    return activeHabits.map(h => {
+      const s = getStreak(h.id);
+      let completions = 0;
+      Object.values(data.completions).forEach(day => {
+        if (day[h.id]?.completed) completions++;
+      });
+      return { ...h, streak: s, completions };
+    }).sort((a, b) => b.completions - a.completions);
+  }, [activeHabits, data.completions, getStreak]);
+
+  return (
+    <div className="animate-fadeIn space-y-6">
+      <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
+        <Icons.BarChart size={20}/> Analytics & Gamification
+      </h2>
+
+      {/* Level Banner */}
+      <div className="glass rounded-2xl p-6 text-center border border-zinc-800">
+        <div className="text-5xl font-black text-white tracking-tight mb-2">
+          Level {level}
+        </div>
+        <div className="flex items-center gap-3 max-w-xs mx-auto mb-2">
+          <span className="text-xs text-zinc-500 font-mono">Lv.{level}</span>
+          <div className="flex-1 h-2 bg-zinc-800 rounded-full overflow-hidden">
+            <div className="xp-bar-fill h-full rounded-full transition-all duration-500" style={{ width: `${xpProgress}%` }}/>
+          </div>
+          <span className="text-xs text-zinc-500 font-mono">Lv.{level + 1}</span>
+        </div>
+        <p className="text-xs text-zinc-400 font-mono">
+          {xp} Total XP &middot; {nextLevelXP - xp} XP to Level {level + 1}
+        </p>
+      </div>
+
+      {/* 4 Stat Metric Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {[
+          { label: 'Total Completions', value: totalCompletions, icon: 'Check' },
+          { label: 'Best Streak', value: `${bestOverallStreak}d`, icon: 'Flame' },
+          { label: 'Active Days', value: activeDays, icon: 'Calendar' },
+          { label: 'XP Points', value: xp, icon: 'Zap' },
+        ].map((stat, i) => (
+          <div key={i} className="glass rounded-xl p-4 text-center border border-zinc-800">
+            <div className="text-zinc-300 mb-1 flex justify-center">
+              {renderIcon(stat.icon, { size: 18 })}
+            </div>
+            <div className="text-2xl font-black tracking-tight text-white">{stat.value}</div>
+            <div className="text-[11px] text-zinc-500 uppercase tracking-wider font-semibold mt-0.5">{stat.label}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* 7-Week Bar Chart */}
+      <div className="glass rounded-2xl p-6 border border-zinc-800">
+        <h3 className="text-sm font-bold text-white mb-4">Weekly Completion Consistency</h3>
+        <div className="flex items-end gap-3 h-32 pt-4">
+          {weeklyData.map((w, i) => (
+            <div key={i} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+              <span className="text-[10px] text-zinc-400 font-mono">{w.rate}%</span>
+              <div className="w-full bg-zinc-800/80 rounded-t-md relative flex items-end" style={{ height: '70%' }}>
+                <div
+                  className="w-full bg-white rounded-t-md transition-all duration-500"
+                  style={{ height: `${w.rate}%` }}
+                />
+              </div>
+              <span className="text-[10px] text-zinc-500 font-mono">W{i + 1}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Leaderboard */}
+      {topHabits.length > 0 && (
+        <div className="glass rounded-2xl p-6 border border-zinc-800">
+          <h3 className="text-sm font-bold text-white mb-4">Habit Leaderboard</h3>
+          <div className="space-y-3">
+            {topHabits.map((h, i) => (
+              <div key={h.id} className="flex items-center gap-3 p-2.5 rounded-xl bg-zinc-900/60 border border-zinc-800/60">
+                <span className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold ${
+                  i === 0 ? 'bg-white text-black' : i === 1 ? 'bg-zinc-400 text-black' : i === 2 ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-400'
+                }`}>
+                  {i + 1}
+                </span>
+                <span className="text-zinc-300">{renderIcon(h.icon, { size: 16 })}</span>
+                <span className="flex-1 text-xs font-semibold text-white truncate">{h.title}</span>
+                <div className="text-right">
+                  <span className="text-xs font-bold text-white font-mono">{h.completions}</span>
+                  <span className="text-[11px] text-zinc-500 ml-1">checks</span>
+                  {h.streak.current > 0 && (
+                    <span className="text-[11px] text-zinc-300 ml-2 font-mono">
+                      🔥 {h.streak.current}d
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── SETTINGS MODAL ───
+function SettingsModal({ settings, update, onClose, streakFreezes, renderIcon }) {
+  return (
+    <div className="fixed inset-0 modal-overlay z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="glass rounded-2xl w-full max-w-md p-6 animate-bounceIn border border-zinc-800" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-5">
+          <h2 className="text-base font-bold text-white flex items-center gap-2"><Icons.Settings size={18}/> Preferences</h2>
+          <button onClick={onClose} className="p-1 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white"><Icons.X size={18}/></button>
+        </div>
+
+        <div className="space-y-5">
+          {/* Threshold setting */}
+          <div>
+            <label className="block text-xs font-semibold text-zinc-300 mb-2">Heatmap Auto-Fill Target</label>
+            <div className="flex gap-2 mb-3">
+              {['percentage', 'count'].map(t => (
+                <button
+                  key={t}
+                  onClick={() => update(d => { d.settings.thresholdType = t; })}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    settings.thresholdType === t
+                      ? 'bg-white text-black'
+                      : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                  }`}
+                >
+                  {t === 'percentage' ? 'Percentage %' : 'Habit Count'}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-3">
+              <input
+                type="range"
+                min={settings.thresholdType === 'percentage' ? 10 : 1}
+                max={settings.thresholdType === 'percentage' ? 100 : 15}
+                value={settings.thresholdValue}
+                onChange={e => update(d => { d.settings.thresholdValue = parseInt(e.target.value); })}
+                className="flex-1 accent-white"
+              />
+              <span className="text-sm font-bold font-mono w-14 text-right text-white">
+                {settings.thresholdValue}{settings.thresholdType === 'percentage' ? '%' : ''}
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-500 mt-1">
+              A day is marked complete on the heatmap when this threshold is satisfied.
+            </p>
+          </div>
+
+          {/* Sound switch */}
+          <div className="flex items-center justify-between py-2 border-t border-zinc-800">
+            <div>
+              <p className="text-xs font-semibold text-white">Audio Feedback</p>
+              <p className="text-[11px] text-zinc-500">Play chime chords on check-off</p>
+            </div>
+            <button
+              onClick={() => update(d => { d.settings.soundEnabled = !d.settings.soundEnabled; })}
+              className={`w-11 h-6 rounded-full transition-all relative ${settings.soundEnabled ? 'bg-white' : 'bg-zinc-800'}`}
+            >
+              <div className={`w-4 h-4 rounded-full absolute top-1 transition-all ${settings.soundEnabled ? 'left-6 bg-black' : 'left-1 bg-zinc-500'}`}/>
+            </button>
+          </div>
+
+          {/* Streak freeze inventory */}
+          <div className="flex items-center justify-between py-2 border-t border-zinc-800">
+            <div>
+              <p className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <Icons.Snowflake size={14}/> Streak Freezes: {streakFreezes}
+              </p>
+              <p className="text-[11px] text-zinc-500">Protect streaks on rest or travel days</p>
+            </div>
+            <button
+              onClick={() => update(d => { d.streakFreezes = Math.min(10, d.streakFreezes + 1); })}
+              className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-lg text-xs font-semibold text-white transition-colors"
+            >
+              +1 Freeze
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── DATA BACKUP / RESTORE MODAL ───
+function DataModal({ onExport, onImport, onClose, renderIcon }) {
+  const fileRef = useRef(null);
+
+  return (
+    <div className="fixed inset-0 modal-overlay z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="glass rounded-2xl w-full max-w-sm p-6 animate-bounceIn border border-zinc-800" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-bold text-white tracking-tight">Data & Backups</h2>
+          <button onClick={onClose} className="p-1 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white"><Icons.X size={18}/></button>
+        </div>
+
+        <p className="text-xs text-zinc-400 mb-4">
+          Your habits and historical streak logs are stored locally in your browser.
+        </p>
+
+        <div className="space-y-2.5">
+          <button
+            onClick={onExport}
+            className="w-full flex items-center gap-3 px-4 py-3 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-xl transition-colors text-left"
+          >
+            <Icons.Download size={18} className="text-white"/>
+            <div>
+              <p className="text-xs font-semibold text-white">Export Backup JSON</p>
+              <p className="text-[11px] text-zinc-500">Download complete dataset</p>
+            </div>
+          </button>
+
+          <button
+            onClick={() => fileRef.current?.click()}
+            className="w-full flex items-center gap-3 px-4 py-3 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-xl transition-colors text-left"
+          >
+            <Icons.Upload size={18} className="text-white"/>
+            <div>
+              <p className="text-xs font-semibold text-white">Import Backup JSON</p>
+              <p className="text-[11px] text-zinc-500">Restore from previously saved file</p>
+            </div>
+          </button>
+          <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={onImport}/>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── MOUNT REACT ROOT ───
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App/>);
+</script>
+</body>
+</html>
